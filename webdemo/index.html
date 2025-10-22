@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reversible Network Demo</title>
+    <style>
+        body { font-family: sans-serif; display: flex; flex-direction: column; gap: 20px; padding: 10px; }
+        .main-controls { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 20px; }
+        #drawing-area { display: flex; flex-direction: column; align-items: center; }
+        #controls { display: flex; flex-direction: column; gap: 10px; margin-top: 20px; }
+        #canvas-container { border: 1px solid black; width: 280px; height: 280px; touch-action: none; /* Prevent scrolling on canvas */ }
+        canvas#drawing-canvas { display: block; background-color: white; }
+        #preview-label { margin-top: 10px; font-size: 0.9em; color: grey; }
+        #preview-container { border: 1px solid grey; width: 28px; height: 28px; image-rendering: pixelated; margin-top: 5px; background-color: white; }
+        #preview-canvas-dynamic { width: 28px; height: 28px; display: block; } /* ID for dynamically created canvas */
+        #prediction { font-size: 2em; font-weight: bold; margin-top: 10px; min-height: 1.5em; color: blue; }
+        #scores { margin-top: 10px; font-family: monospace; white-space: pre; font-size: 0.9em; border: 1px dashed #ccc; padding: 5px; min-height: 150px; }
+        button { padding: 10px; font-size: 1em; }
+        label { margin-top: 15px; display: block; font-weight: bold; }
+        #status { margin-top: 10px; color: grey; min-height: 1.5em; font-style: italic; }
+         /* Make file input look more like a button */
+        input[type="file"] { margin-top: 5px; }
+        .file-label { display: inline-block; padding: 8px 12px; cursor: pointer; background-color: #eee; border: 1px solid #ccc; border-radius: 4px; margin-top: 5px; }
+        .file-label:hover { background-color: #ddd; }
+        input[type="file"]#championFile { display: none; } /* Hide default file input */
+
+        /* --- STYLES for Visualization --- */
+        #visualization-container {
+            width: 100%;
+            overflow-x: auto; /* Enable horizontal scrolling */
+            border: 1px solid #ccc;
+            margin-top: 20px;
+            background-color: #f8f8f8;
+            padding: 10px 0;
+        }
+        #visualization {
+            display: flex; /* Arrange layers side-by-side */
+            flex-direction: row;
+            min-height: 400px; /* Adjust height as needed */
+            padding: 0 10px;
+        }
+        .layer-column {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            margin: 0 15px; /* Spacing between layers */
+            position: relative; /* For absolute positioning of shuffle lines */
+        }
+        .layer-label {
+            font-weight: bold;
+            margin-bottom: 5px;
+            white-space: nowrap;
+        }
+        .state-bar-container {
+             position: relative; /* Container for bits and transformer overlays */
+             width: 20px; /* Width of the state bar */
+             height: 400px; /* Corresponds to 800 bits, 0.5px per bit */
+             border: 1px solid #aaa;
+             background-color: white; /* Default background */
+        }
+        .state-bit { /* Individual bit representation (optional, might be too slow) */
+             position: absolute;
+             width: 100%;
+             height: 0.5px; /* Small height for each bit */
+             /* background-color will be set by JS */
+        }
+        .transformer-region { /* Clickable overlay for transformers */
+            position: absolute;
+            width: 100%;
+            height: 2px; /* 4 bits * 0.5px/bit */
+            /* background-color: rgba(0, 0, 255, 0.1); */ /* Optional: slight blue tint */
+            cursor: pointer;
+            border-bottom: 1px dotted #eee; /* Subtle separator */
+        }
+        .transformer-region:hover {
+             background-color: rgba(0, 0, 255, 0.2);
+        }
+        .shuffle-svg { /* SVG container for shuffle lines */
+            position: absolute;
+            top: 25px; /* Align top with state bar */
+            left: 35px; /* Start after the state bar + margin */
+            width: 30px; /* Width of the shuffle lines area */
+            height: 400px;
+            pointer-events: none; /* Don't intercept clicks */
+            overflow: visible; /* Allow lines to draw */
+        }
+        .shuffle-line {
+            stroke: #aaa;
+            stroke-width: 0.5;
+        }
+
+         /* --- STYLES for Modal --- */
+        .modal {
+            display: none; /* Hidden by default */
+            position: fixed; /* Stay in place */
+            z-index: 1; /* Sit on top */
+            left: 0; top: 0;
+            width: 100%; height: 100%;
+            overflow: auto; /* Enable scroll if needed */
+            background-color: rgba(0,0,0,0.4); /* Black w/ opacity */
+            padding-top: 60px;
+        }
+        .modal-content {
+            background-color: #fefefe;
+            margin: 5% auto; /* 5% from the top and centered */
+            padding: 20px;
+            border: 1px solid #888;
+            width: 80%; /* Could be more or less, depending on screen size */
+            max-width: 600px;
+            font-family: monospace;
+            white-space: pre;
+        }
+        .close-button {
+            color: #aaa;
+            float: right;
+            font-size: 28px;
+            font-weight: bold;
+        }
+        .close-button:hover,
+        .close-button:focus {
+            color: black;
+            text-decoration: none;
+            cursor: pointer;
+        }
+        .bit-array { display: flex; flex-wrap: wrap; gap: 2px; /* Allow wrapping for control bits */ }
+        .bit { border: 1px solid #ccc; padding: 1px 3px; min-width: 10px; text-align: center; font-size: 0.8em; }
+        .bit-1 { background-color: black; color: white;}
+        .bit-0 { background-color: white; color: black;}
+
+    </style>
+</head>
+<body>
+    <div class="main-controls">
+        <div id="drawing-area">
+            <h2>Draw a Digit (0-9)</h2>
+            <div id="canvas-container">
+                <canvas id="drawing-canvas" width="280" height="280"></canvas>
+            </div>
+            <canvas id="preview-canvas" width="28" height="28" style="display: none;"></canvas>
+            <div id="preview-label">28x28 Preview:</div>
+             <div id="preview-container" title="28x28 Binarized Preview">
+                 </div>
+        </div>
+
+        <div id="controls">
+             <label for="championFile" class="file-label">Load Champion (.json)</label>
+            <input type="file" id="championFile" accept=".json">
+
+            <button id="clear-button">Clear Drawing</button>
+            <button id="predict-button" disabled>Predict</button>
+
+            <div id="status">Load champion file...</div>
+            <div id="prediction">Prediction: ?</div>
+            <label for="scores">Bin Scores:</label>
+            <div id="scores"></div>
+        </div>
+    </div> <hr style="width:100%; margin: 20px 0;">
+
+    <h2>Network Visualization (Scroll Horizontally &rarr;)</h2>
+    <div id="visualization-container">
+        <div id="visualization">
+            </div>
+    </div>
+
+    <div id="transformerModal" class="modal">
+      <div class="modal-content">
+        <span class="close-button">&times;</span>
+        <h3>Transformer Details</h3>
+        <p id="modal-transformer-info"></p>
+        <p><strong>Input (4 bits):</strong></p>
+        <div id="modal-input-bits" class="bit-array"></div>
+        <p><strong>Control (20 bits):</strong></p>
+        <div id="modal-control-bits" class="bit-array"></div>
+         <p><strong>Permutation Applied:</strong></p>
+         <p id="modal-permutation-info"></p>
+        <p><strong>Output (4 bits):</strong></p>
+        <div id="modal-output-bits" class="bit-array"></div>
+      </div>
+    </div>
+
+
+    <script src="network.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>
